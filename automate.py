@@ -21,7 +21,17 @@ EXTENSIONS = {
 
 
 # ------------------------------------------------------------
-# LOAD BATCHES
+# MONITORS
+# ------------------------------------------------------------
+
+monitors = get_monitors()
+
+root = tk.Tk()
+root.withdraw()
+
+
+# ------------------------------------------------------------
+# LOAD + CACHE BATCHES
 # ------------------------------------------------------------
 
 batch_folders = sorted(
@@ -31,7 +41,12 @@ batch_folders = sorted(
 
 batches = []
 
+print("Loading photos...")
+
 for folder in batch_folders:
+
+    print(f"Loading {folder.name}...")
+
     photos = sorted(
         [
             p
@@ -41,17 +56,81 @@ for folder in batch_folders:
         ]
     )
 
-    batches.append(photos)
+    batch_images = []
+
+    for photo_path in photos:
+
+        # One cached image for each monitor.
+        monitor_images = []
+
+        image = Image.open(
+            photo_path
+        ).convert("RGB")
+
+        for monitor in monitors:
+
+            # Make a copy because each monitor
+            # can have a different resolution.
+            resized = image.copy()
+
+            # Fit entire photo inside monitor.
+            resized.thumbnail(
+                (
+                    monitor.width,
+                    monitor.height,
+                ),
+                Image.Resampling.LANCZOS,
+            )
+
+            # Black background.
+            canvas = Image.new(
+                "RGB",
+                (
+                    monitor.width,
+                    monitor.height,
+                ),
+                "black",
+            )
+
+            # Center image.
+            x = (
+                monitor.width
+                - resized.width
+            ) // 2
+
+            y = (
+                monitor.height
+                - resized.height
+            ) // 2
+
+            canvas.paste(
+                resized,
+                (x, y),
+            )
+
+            # Convert to Tkinter image.
+            tk_image = ImageTk.PhotoImage(
+                canvas
+            )
+
+            monitor_images.append(
+                tk_image
+            )
+
+        batch_images.append(
+            monitor_images
+        )
+
+    batches.append(
+        batch_images
+    )
+
+print("Finished loading photos.")
 
 
 # ------------------------------------------------------------
-# MONITORS
+# WINDOWS
 # ------------------------------------------------------------
-
-monitors = get_monitors()
-
-root = tk.Tk()
-root.withdraw()
 
 windows = []
 labels = []
@@ -90,101 +169,55 @@ for monitor in monitors:
 # STATE
 # ------------------------------------------------------------
 
-# Batch assigned to each monitor.
+# Which batch is currently on each monitor.
 #
-# Initially:
+# [0, 1, 2, 3]
 #
-# monitor 1 -> batch_1
-# monitor 2 -> batch_2
-# monitor 3 -> batch_3
-# monitor 4 -> batch_4
+# Monitor 1 -> batch_1
+# Monitor 2 -> batch_2
+# Monitor 3 -> batch_3
+# Monitor 4 -> batch_4
 
-monitor_batches = list(range(len(monitors)))
+monitor_batches = list(
+    range(len(monitors))
+)
 
-# Current photo number.
+# Current photo.
 photo_index = 0
 
-# Cache resized images.
-image_cache = {}
-
 
 # ------------------------------------------------------------
-# GET IMAGE
-# ------------------------------------------------------------
-
-def get_image(batch_index, photo_index, monitor_index):
-
-    key = (
-        batch_index,
-        photo_index,
-        monitor_index,
-    )
-
-    if key in image_cache:
-        return image_cache[key]
-
-    monitor = monitors[monitor_index]
-
-    path = batches[batch_index][photo_index]
-
-    image = Image.open(path).convert("RGB")
-
-    # Fit entire photo inside monitor.
-    image.thumbnail(
-        (
-            monitor.width,
-            monitor.height,
-        ),
-        Image.Resampling.LANCZOS,
-    )
-
-    # Black background.
-    canvas = Image.new(
-        "RGB",
-        (
-            monitor.width,
-            monitor.height,
-        ),
-        "black",
-    )
-
-    # Center image.
-    x = (monitor.width - image.width) // 2
-    y = (monitor.height - image.height) // 2
-
-    canvas.paste(
-        image,
-        (x, y),
-    )
-
-    photo = ImageTk.PhotoImage(canvas)
-
-    image_cache[key] = photo
-
-    return photo
-
-
-# ------------------------------------------------------------
-# SHOW ALL MONITORS
+# SHOW PHOTOS
 # ------------------------------------------------------------
 
 def show_photos():
 
-    for monitor_index in range(len(monitors)):
+    for monitor_index in range(
+        len(monitors)
+    ):
 
-        batch_index = monitor_batches[monitor_index]
+        batch_index = monitor_batches[
+            monitor_index
+        ]
 
-        photo = get_image(
-            batch_index,
-            photo_index,
-            monitor_index,
+        image = batches[
+            batch_index
+        ][
+            photo_index
+        ][
+            monitor_index
+        ]
+
+        labels[
+            monitor_index
+        ].configure(
+            image=image
         )
 
-        labels[monitor_index].configure(
-            image=photo
-        )
-
-        labels[monitor_index].image = photo
+        # Keep reference.
+        labels[
+            monitor_index
+        ].image = image
 
 
 # ------------------------------------------------------------
@@ -195,15 +228,11 @@ def rotate_batches():
 
     global monitor_batches
 
-    # Example:
+    # [0, 1, 2, 3]
     #
-    # Before:
+    # becomes
     #
-    # [batch_1, batch_2, batch_3, batch_4]
-    #
-    # After:
-    #
-    # [batch_4, batch_1, batch_2, batch_3]
+    # [3, 0, 1, 2]
 
     monitor_batches = (
         monitor_batches[-1:]
@@ -222,19 +251,15 @@ def next_photo(event=None):
     # Advance one photo.
     photo_index += 1
 
-    # --------------------------------------------------------
-    # Reached the end of the batch.
-    # --------------------------------------------------------
+    # End of batch.
+    if photo_index >= len(
+        batches[0]
+    ):
 
-    if photo_index >= len(batches[0]):
-
-        # Start at first photo again.
         photo_index = 0
 
-        # Rotate batches right.
         rotate_batches()
 
-    # Update ALL monitors.
     show_photos()
 
 
@@ -243,12 +268,12 @@ def next_photo(event=None):
 # ------------------------------------------------------------
 
 # IMPORTANT:
-# Bind ONLY to the label.
+# Bind only to the label.
 #
-# Do NOT also bind the window, otherwise a click can
-# trigger the function twice.
+# Do not bind both the window and label.
 
 for label in labels:
+
     label.bind(
         "<Button-1>",
         next_photo,
@@ -256,7 +281,7 @@ for label in labels:
 
 
 # ------------------------------------------------------------
-# ESC TO EXIT
+# ESC
 # ------------------------------------------------------------
 
 root.bind_all(
