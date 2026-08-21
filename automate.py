@@ -1,13 +1,14 @@
 import tkinter as tk
 from pathlib import Path
+import logging
 
 from PIL import Image, ImageTk
 from screeninfo import get_monitors
 
 
-# ------------------------------------------------------------
+# ============================================================
 # SETTINGS
-# ------------------------------------------------------------
+# ============================================================
 
 ROOT = Path(__file__).parent
 
@@ -19,33 +20,89 @@ EXTENSIONS = {
     ".bmp",
 }
 
+LOG_FILE = ROOT / "photo_wall.log"
 
-# ------------------------------------------------------------
-# MONITORS
-# ------------------------------------------------------------
 
-monitors = get_monitors()
+# ============================================================
+# LOGGING
+# ============================================================
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s",
+    handlers=[
+        logging.FileHandler(
+            LOG_FILE,
+            encoding="utf-8",
+        ),
+        logging.StreamHandler(),
+    ],
+)
+
+log = logging.getLogger(__name__)
+
+
+# ============================================================
+# START
+# ============================================================
+
+log.info("Starting photo wall")
 
 root = tk.Tk()
 root.withdraw()
 
 
-# ------------------------------------------------------------
+# ============================================================
+# MONITORS
+# ============================================================
+
+monitors = get_monitors()
+
+log.info(
+    "Detected %d monitor(s)",
+    len(monitors),
+)
+
+for index, monitor in enumerate(monitors):
+
+    log.info(
+        "Monitor %d: %dx%d at (%d, %d)",
+        index + 1,
+        monitor.width,
+        monitor.height,
+        monitor.x,
+        monitor.y,
+    )
+
+
+# ============================================================
 # LOAD + CACHE BATCHES
-# ------------------------------------------------------------
+# ============================================================
 
 batch_folders = sorted(
     ROOT.glob("batch_*"),
-    key=lambda p: int(p.name.split("_")[1])
+    key=lambda p: int(
+        p.name.split("_")[1]
+    ),
 )
 
 batches = []
 
-print("Loading photos...")
+log.info(
+    "Found %d batch folder(s)",
+    len(batch_folders),
+)
 
-for folder in batch_folders:
 
-    print(f"Loading {folder.name}...")
+for batch_number, folder in enumerate(
+    batch_folders,
+    start=1,
+):
+
+    log.info(
+        "Loading %s",
+        folder.name,
+    )
 
     photos = sorted(
         [
@@ -56,11 +113,26 @@ for folder in batch_folders:
         ]
     )
 
+    log.info(
+        "%s contains %d photo(s)",
+        folder.name,
+        len(photos),
+    )
+
     batch_images = []
 
-    for photo_path in photos:
+    for photo_number, photo_path in enumerate(
+        photos,
+        start=1,
+    ):
 
-        # One cached image for each monitor.
+        log.info(
+            "Loading %s: %d/%d",
+            photo_path.name,
+            photo_number,
+            len(photos),
+        )
+
         monitor_images = []
 
         image = Image.open(
@@ -69,11 +141,12 @@ for folder in batch_folders:
 
         for monitor in monitors:
 
-            # Make a copy because each monitor
-            # can have a different resolution.
             resized = image.copy()
 
+            # ------------------------------------------------
             # Fit entire photo inside monitor.
+            # ------------------------------------------------
+
             resized.thumbnail(
                 (
                     monitor.width,
@@ -82,7 +155,10 @@ for folder in batch_folders:
                 Image.Resampling.LANCZOS,
             )
 
+            # ------------------------------------------------
             # Black background.
+            # ------------------------------------------------
+
             canvas = Image.new(
                 "RGB",
                 (
@@ -93,6 +169,7 @@ for folder in batch_folders:
             )
 
             # Center image.
+
             x = (
                 monitor.width
                 - resized.width
@@ -108,7 +185,10 @@ for folder in batch_folders:
                 (x, y),
             )
 
+            # ------------------------------------------------
             # Convert to Tkinter image.
+            # ------------------------------------------------
+
             tk_image = ImageTk.PhotoImage(
                 canvas
             )
@@ -125,17 +205,27 @@ for folder in batch_folders:
         batch_images
     )
 
-print("Finished loading photos.")
+    log.info(
+        "Finished loading %s",
+        folder.name,
+    )
 
 
-# ------------------------------------------------------------
+log.info(
+    "Finished loading all batches"
+)
+
+
+# ============================================================
 # WINDOWS
-# ------------------------------------------------------------
+# ============================================================
 
 windows = []
 labels = []
 
-for monitor in monitors:
+for monitor_index, monitor in enumerate(
+    monitors
+):
 
     window = tk.Toplevel(root)
 
@@ -165,11 +255,19 @@ for monitor in monitors:
     labels.append(label)
 
 
-# ------------------------------------------------------------
-# STATE
-# ------------------------------------------------------------
+log.info(
+    "Created %d monitor window(s)",
+    len(windows),
+)
 
-# Which batch is currently on each monitor.
+
+# ============================================================
+# STATE
+# ============================================================
+
+# Batch assigned to each monitor.
+#
+# Example:
 #
 # [0, 1, 2, 3]
 #
@@ -182,13 +280,38 @@ monitor_batches = list(
     range(len(monitors))
 )
 
-# Current photo.
 photo_index = 0
 
 
-# ------------------------------------------------------------
+# ============================================================
+# LOG CURRENT ASSIGNMENTS
+# ============================================================
+
+def log_assignments():
+
+    assignments = []
+
+    for monitor_index, batch_index in enumerate(
+        monitor_batches
+    ):
+
+        batch_name = batch_folders[
+            batch_index
+        ].name
+
+        assignments.append(
+            f"M{monitor_index + 1}={batch_name}"
+        )
+
+    log.info(
+        "Assignments: %s",
+        " | ".join(assignments),
+    )
+
+
+# ============================================================
 # SHOW PHOTOS
-# ------------------------------------------------------------
+# ============================================================
 
 def show_photos():
 
@@ -214,63 +337,96 @@ def show_photos():
             image=image
         )
 
-        # Keep reference.
+        # Keep reference alive.
         labels[
             monitor_index
         ].image = image
 
 
-# ------------------------------------------------------------
+# ============================================================
 # ROTATE BATCHES RIGHT
-# ------------------------------------------------------------
+# ============================================================
 
 def rotate_batches():
 
     global monitor_batches
 
+    old_assignments = monitor_batches.copy()
+
+    # --------------------------------------------------------
+    # Shift everything right.
+    #
     # [0, 1, 2, 3]
     #
     # becomes
     #
     # [3, 0, 1, 2]
+    # --------------------------------------------------------
 
     monitor_batches = (
         monitor_batches[-1:]
         + monitor_batches[:-1]
     )
 
+    log.info(
+        "Batch rotation: %s -> %s",
+        old_assignments,
+        monitor_batches,
+    )
 
-# ------------------------------------------------------------
+    log_assignments()
+
+
+# ============================================================
 # NEXT PHOTO
-# ------------------------------------------------------------
+# ============================================================
 
 def next_photo(event=None):
 
     global photo_index
 
+    log.info(
+        "Click received"
+    )
+
+    # --------------------------------------------------------
     # Advance one photo.
+    # --------------------------------------------------------
+
     photo_index += 1
 
+    # --------------------------------------------------------
     # End of batch.
+    # --------------------------------------------------------
+
     if photo_index >= len(
         batches[0]
     ):
+
+        log.info(
+            "End of batch reached"
+        )
 
         photo_index = 0
 
         rotate_batches()
 
+    log.info(
+        "Displaying photo %d/%d",
+        photo_index + 1,
+        len(batches[0]),
+    )
+
     show_photos()
 
 
-# ------------------------------------------------------------
+# ============================================================
 # CLICK
-# ------------------------------------------------------------
+# ============================================================
 
-# IMPORTANT:
-# Bind only to the label.
+# Only bind to the labels.
 #
-# Do not bind both the window and label.
+# Do NOT bind to both the window and label.
 
 for label in labels:
 
@@ -280,20 +436,53 @@ for label in labels:
     )
 
 
-# ------------------------------------------------------------
+# ============================================================
 # ESC
-# ------------------------------------------------------------
+# ============================================================
+
+def shutdown(event=None):
+
+    log.info(
+        "Shutting down"
+    )
+
+    root.destroy()
+
 
 root.bind_all(
     "<Escape>",
-    lambda event: root.destroy(),
+    shutdown,
 )
 
 
-# ------------------------------------------------------------
-# START
-# ------------------------------------------------------------
+# ============================================================
+# INITIAL DISPLAY
+# ============================================================
+
+log.info(
+    "Initial batch assignments:"
+)
+
+log_assignments()
+
+log.info(
+    "Displaying photo 1/%d",
+    len(batches[0]),
+)
 
 show_photos()
 
+
+# ============================================================
+# RUN
+# ============================================================
+
+log.info(
+    "Photo wall ready"
+)
+
 root.mainloop()
+
+log.info(
+    "Photo wall stopped"
+)
