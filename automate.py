@@ -30,13 +30,6 @@ LOG_FILE = ROOT / "photo_wall.log"
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(message)s",
-    handlers=[
-        logging.FileHandler(
-            LOG_FILE,
-            encoding="utf-8",
-        ),
-        logging.StreamHandler(),
-    ],
 )
 
 log = logging.getLogger(__name__)
@@ -73,6 +66,18 @@ for index, monitor in enumerate(monitors):
         monitor.x,
         monitor.y,
     )
+
+''' filter out laptop display if neccesary
+all_monitors = get_monitors()
+
+monitors = [
+    monitor
+    for index, monitor in enumerate(all_monitors)
+    if index not in IGNORE_MONITORS
+]
+
+monitors = monitors[:len(batch_folders)]
+'''
 
 
 # ============================================================
